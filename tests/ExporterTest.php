@@ -112,6 +112,86 @@ final class ExporterTest extends TestCase
         $this->export(['pages' => ['/'], 'assets' => ['data.sql']], $this->html('<html></html>'));
     }
 
+    public function testAdditionalExtensionsRequireOptInAndStillValidateLinks(): void
+    {
+        file_put_contents($this->root . '/webroot/report.TXT', 'public report');
+        $config = ['pages' => ['/'], 'assets' => ['report.TXT']];
+        try {
+            $this->export($config, $this->html('<a href="/report.TXT">Report</a>'));
+            self::fail('Unapproved extension was exported.');
+        } catch (RuntimeException $error) {
+            self::assertStringContainsString('Unapproved asset type', $error->getMessage());
+        }
+        $config['assetExtensions'] = ['tXt'];
+        $this->export($config, $this->html('<a href="/report.TXT">Report</a>'));
+        self::assertSame('public report', file_get_contents($this->root . '/dist/report.TXT'));
+    }
+
+    public function testExportsAdditionalPublicDownloadTypesFromDirectory(): void
+    {
+        mkdir($this->root . '/webroot/files');
+        $links = '';
+        foreach (['txt', 'zip', 'py', 'docx', 'xlsx'] as $extension) {
+            file_put_contents($this->root . '/webroot/files/public.' . $extension, $extension);
+            $links .= '<a href="/files/public.' . $extension . '">Download</a>';
+        }
+        $this->export(['pages' => ['/'], 'assets' => ['files'], 'assetExtensions' => ['txt', 'zip', 'py', 'docx', 'xlsx']], $this->html($links));
+        foreach (['txt', 'zip', 'py', 'docx', 'xlsx'] as $extension) {
+            self::assertSame($extension, file_get_contents($this->root . '/dist/files/public.' . $extension));
+        }
+    }
+
+    public function testAdditionalExtensionsDoNotSatisfyMissingLinks(): void
+    {
+        $this->expectExceptionMessage('Unexported local link');
+        $this->export(['pages' => ['/'], 'assets' => [], 'assetExtensions' => ['txt']], $this->html('<a href="/missing.txt">Missing</a>'));
+    }
+
+    #[DataProvider('invalidAssetExtensions')]
+    public function testRejectsInvalidOrForbiddenExtensions(mixed $extensions): void
+    {
+        $this->expectException(RuntimeException::class);
+        try {
+            $this->export(['pages' => ['/'], 'assets' => [], 'assetExtensions' => $extensions], $this->html('<html></html>'));
+        } finally {
+            self::assertDirectoryDoesNotExist($this->root . '/dist');
+        }
+    }
+
+    public static function invalidAssetExtensions(): iterable
+    {
+        foreach ([null, 'txt', ['.txt'], ['*'], ['txt/zip'], [1], ['PHP'], ['phtml'], ['phar'], ['htaccess'], ['cgi'], ['sh'], ['sql']] as $value) {
+            yield [$value];
+        }
+    }
+
+    public function testRejectsForbiddenIntermediateExtension(): void
+    {
+        file_put_contents($this->root . '/webroot/secret.PHP.txt', 'secret');
+        $this->expectExceptionMessage('Unapproved asset type');
+        $this->export(['pages' => ['/'], 'assets' => ['secret.PHP.txt'], 'assetExtensions' => ['txt']], $this->html('<html></html>'));
+    }
+
+    public function testRejectsHiddenDirectoriesInApprovedAssets(): void
+    {
+        mkdir($this->root . '/webroot/css/.hidden');
+        $this->expectExceptionMessage('Hidden files');
+        $this->export(['pages' => ['/'], 'assets' => ['css'], 'assetExtensions' => ['txt']], $this->html('<html></html>'));
+    }
+
+    public function testRejectsSymlinkedDirectoriesInApprovedAssets(): void
+    {
+        if (!@symlink($this->root . '/webroot/css', $this->root . '/webroot/css/link')) {
+            self::markTestSkipped('Creating symlinks is unavailable.');
+        }
+        try {
+            $this->expectExceptionMessage('symlinked');
+            $this->export(['pages' => ['/'], 'assets' => ['css']], $this->html('<html></html>'));
+        } finally {
+            unlink($this->root . '/webroot/css/link');
+        }
+    }
+
     public function testRefusesWildcardDatasetFields(): void
     {
         $this->expectException(RuntimeException::class);

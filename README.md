@@ -67,7 +67,28 @@ not snippets of source code or database contents.
 - `needs-review`: investigate the reported behavior before attempting export.
 
 By default findings do not fail the command. `--fail-on-review` returns exit code
-1 when review findings exist. Operational failures also return exit code 1.
+1 for any unacknowledged review finding or stale acknowledgment. Operational
+failures also return exit code 1.
+
+After reviewing a finding, record its exact rule, root-relative file and line
+number and a nonempty justification in `config/to_static.json`, for example:
+
+```json
+{
+    "reviewedFindings": [
+        {"rule": "request.context", "file": "src/Controller/PagesController.php", "line": 50, "justification": "Reviewed redirect behavior for this static deployment."}
+    ]
+}
+```
+
+Use the analyzer output for the actual rule and line; the example is illustrative.
+Each acknowledgment matches one review finding exactly and is reported as stale
+if it no longer matches. Line numbers are fingerprints: source edits can move or
+change a finding, so re-review acknowledgments whenever relevant code changes.
+An acknowledgment is not proof of safety. The reported status remains
+`needs-review` even if all findings are acknowledged. `--config` selects another
+configuration; otherwise the command reads `config/to_static.json` under
+`--root` when present. JSON output includes acknowledgment state and stale entries.
 
 ## Setup wizard and static export
 
@@ -84,9 +105,19 @@ An HTML-only configuration might be:
 {
     "pages": ["/", "/science", "/instrument", "/publications", "/teams"],
     "assets": ["css", "img", "favicon.ico", "files/public-paper.pdf"],
+    "assetExtensions": ["txt", "zip", "py", "docx", "xlsx"],
     "datasets": []
 }
 ```
+
+`assetExtensions` is an optional list of additional extensions, without leading
+dots. Matching is case-insensitive; files must still be included via `assets`,
+and missing local links still fail validation. Server-side and executable types
+such as PHP, CGI, shell scripts, and SQL dumps remain forbidden, including as
+intermediate filename extensions. Hidden files and symlinks are never allowed.
+Only approve files intended for public access, and configure the static host to
+serve `.py`, `.txt`, and other added types as downloads or text, never execute
+them. Review the host's MIME types and handler configuration before publishing.
 
 An optional dataset entry uses `{"table":"Team","fields":["first_name","country"],"path":"data/team.json"}`.
 Only those literal columns are queried and projected into JSON; wildcards and SQL

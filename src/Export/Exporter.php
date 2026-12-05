@@ -30,6 +30,7 @@ final class Exporter
         if (empty($config['pages']) || !is_array($config['pages']) || !is_array($config['assets'] ?? null) || !is_array($config['datasets'] ?? [])) {
             throw new RuntimeException('Configuration requires pages, assets, and optional datasets arrays.');
         }
+        $assetExtensions = self::validateAssetExtensions(array_key_exists('assetExtensions', $config) ? $config['assetExtensions'] : []);
         if (!mkdir($output, 0755)) {
             throw new RuntimeException('Cannot create output directory.');
         }
@@ -40,14 +41,16 @@ final class Exporter
                 $source = $webroot . '/' . $asset;
                 $this->assertSource($source, $webroot);
                 if (is_dir($source)) {
-                    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, RecursiveDirectoryIterator::SKIP_DOTS)) as $file) {
+                    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $file) {
+                        $this->assertSource($file->getPathname(), $webroot);
+                        $this->safePath(str_replace('\\', '/', substr($file->getPathname(), strlen($webroot) + 1)));
                         if ($file->isDir()) {
                             continue;
                         }
-                        $this->copyAsset($file->getPathname(), $webroot, $output);
+                        $this->copyAsset($file->getPathname(), $webroot, $output, $assetExtensions);
                     }
                 } else {
-                    $this->copyAsset($source, $webroot, $output);
+                    $this->copyAsset($source, $webroot, $output, $assetExtensions);
                 }
             }
             foreach ($config['datasets'] ?? [] as $definition) {
@@ -100,6 +103,31 @@ final class Exporter
         }
 
         return array_keys($this->written);
+    }
+
+    public static function validateAssetExtensions(mixed $extensions): array
+    {
+        if (!is_array($extensions) || !array_is_list($extensions)) {
+            throw new RuntimeException('assetExtensions must be a list of extensions.');
+        }
+        $normalized = [];
+        foreach ($extensions as $extension) {
+            if (!is_string($extension) || !preg_match('/^[a-zA-Z0-9]+$/D', $extension)) {
+                throw new RuntimeException('Asset extensions must contain only letters and numbers, without a leading dot.');
+            }
+            $extension = strtolower($extension);
+            if (self::isForbiddenExtension($extension)) {
+                throw new RuntimeException('Forbidden asset extension: ' . $extension);
+            }
+            $normalized[] = $extension;
+        }
+
+        return array_values(array_unique($normalized));
+    }
+
+    private static function isForbiddenExtension(string $extension): bool
+    {
+        return (bool)preg_match('/^(?:php[0-9]*|phtml|pht|phar|phps|cgi|fcgi|pl|pm|rb|sh|bash|zsh|ksh|asp|aspx|ashx|asmx|ascx|jsp|jspx|jsw|shtml|shtm|exe|dll|com|bat|cmd|ps1|sql|htaccess|htpasswd)$/D', $extension);
     }
 
     public static function validateDataset(array $definition): void
@@ -162,12 +190,14 @@ final class Exporter
         }
     }
 
-    private function copyAsset(string $source, string $root, string $output): void
+    private function copyAsset(string $source, string $root, string $output, array $extraExtensions): void
     {
         $this->assertSource($source, $root);
         $relative = str_replace('\\', '/', substr($source, strlen($root) + 1));
         $extension = strtolower(pathinfo($relative, PATHINFO_EXTENSION));
-        if (!in_array($extension, ['css', 'js', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif', 'ico', 'pdf', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp4', 'webm'], true)) {
+        $suffixes = array_slice(explode('.', strtolower(basename($relative))), 1);
+        if (array_filter($suffixes, self::isForbiddenExtension(...))
+            || !in_array($extension, array_merge(['css', 'js', 'png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'avif', 'ico', 'pdf', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'mp4', 'webm'], $extraExtensions), true)) {
             throw new RuntimeException('Unapproved asset type: ' . $relative);
         }
         $contents = file_get_contents($source);

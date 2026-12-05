@@ -38,6 +38,7 @@ final class SetupCommand extends Command
             $config = [
                 'pages' => $split($io->ask('Public page paths, comma separated', '/')),
                 'assets' => $split($io->ask('Approved webroot files/directories (no automatic whole-webroot copy)', 'css,img,favicon.ico')),
+                'assetExtensions' => Exporter::validateAssetExtensions($split($io->ask('Additional public asset extensions (without dots), comma separated; blank for none', ''))),
                 'datasets' => [],
             ];
             while ($io->askChoice('Add an optional public JSON dataset?', ['y', 'n'], 'n') === 'y') {
