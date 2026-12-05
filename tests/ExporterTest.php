@@ -141,6 +141,82 @@ final class ExporterTest extends TestCase
         }
     }
 
+    #[DataProvider('assetSelections')]
+    public function testExportsAssetNamesWithSpacesCommasAndParentheses(string $selection): void
+    {
+        mkdir($this->root . '/webroot/plots (public)');
+        file_put_contents($this->root . '/webroot/plots (public)/plot, 1 (final).txt', 'plot');
+        $this->export(
+            ['pages' => ['/'], 'assets' => [$selection], 'assetExtensions' => ['txt']],
+            $this->html('<a href="/plots%20%28public%29/plot%2C%201%20%28final%29.txt">Plot</a>'),
+        );
+        self::assertSame('plot', file_get_contents($this->root . '/dist/plots (public)/plot, 1 (final).txt'));
+    }
+
+    public static function assetSelections(): iterable
+    {
+        yield 'directory' => ['plots (public)'];
+        yield 'file' => ['plots (public)/plot, 1 (final).txt'];
+    }
+
+    #[DataProvider('unsafeAssetPaths')]
+    public function testRejectsUnsafeAssetPaths(string $path): void
+    {
+        $this->expectException(RuntimeException::class);
+        try {
+            $this->export(['pages' => ['/'], 'assets' => [$path]], $this->html('<html></html>'));
+        } finally {
+            self::assertDirectoryDoesNotExist($this->root . '/dist');
+        }
+    }
+
+    public static function unsafeAssetPaths(): iterable
+    {
+        yield 'traversal' => ['css/../site.css'];
+        yield 'hidden' => ['css/.secret'];
+        yield 'empty segment' => ['css//site.css'];
+        yield 'backslash' => ['css\\site.css'];
+        yield 'control character' => ["css/file\nname.css"];
+        yield 'colon' => ['css/file:stream.css'];
+        yield 'trailing space' => ['css /site.css'];
+        yield 'trailing dot' => ['css./site.css'];
+    }
+
+    public function testAssetPathCollisionIsRejected(): void
+    {
+        file_put_contents($this->root . '/webroot/css/file (1).css', 'content');
+        $this->expectExceptionMessage('Output collision');
+        $this->export(['pages' => ['/'], 'assets' => ['css/file (1).css', 'css/file (1).css']], $this->html('<html></html>'));
+    }
+
+    public function testRejectsBackslashInDiscoveredAssetName(): void
+    {
+        if (DIRECTORY_SEPARATOR === '\\') {
+            self::markTestSkipped('Backslashes cannot occur in Windows filenames.');
+        }
+        file_put_contents($this->root . '/webroot/css/file\\name.css', 'content');
+        $this->expectExceptionMessage('Unsafe relative export path');
+        $this->export(['pages' => ['/'], 'assets' => ['css']], $this->html('<html></html>'));
+    }
+
+    public function testPagePathsRemainStrict(): void
+    {
+        $this->expectExceptionMessage('Unsafe relative export path');
+        $this->export(['pages' => ['/page (1)'], 'assets' => []], $this->html('<html></html>'));
+    }
+
+    public function testDatasetPathsRemainStrict(): void
+    {
+        $this->expectExceptionMessage('Unsafe relative export path');
+        (new Exporter())->export(
+            ['pages' => ['/'], 'assets' => [], 'datasets' => [['table' => 'Team', 'fields' => ['name'], 'path' => 'data/file (1).json']]],
+            $this->root . '/webroot',
+            $this->root . '/dist',
+            fn () => $this->html('<html></html>'),
+            static fn () => [],
+        );
+    }
+
     public function testAdditionalExtensionsDoNotSatisfyMissingLinks(): void
     {
         $this->expectExceptionMessage('Unexported local link');

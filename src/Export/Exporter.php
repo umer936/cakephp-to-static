@@ -37,13 +37,16 @@ final class Exporter
 
         try {
             foreach ($config['assets'] as $asset) {
-                $this->safePath($asset);
+                $this->safePath($asset, true);
                 $source = $webroot . '/' . $asset;
                 $this->assertSource($source, $webroot);
                 if (is_dir($source)) {
                     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($source, RecursiveDirectoryIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $file) {
+                        if (str_contains($file->getFilename(), '\\')) {
+                            throw new RuntimeException('Unsafe relative export path.');
+                        }
                         $this->assertSource($file->getPathname(), $webroot);
-                        $this->safePath(str_replace('\\', '/', substr($file->getPathname(), strlen($webroot) + 1)));
+                        $this->safePath(str_replace('\\', '/', substr($file->getPathname(), strlen($webroot) + 1)), true);
                         if ($file->isDir()) {
                             continue;
                         }
@@ -145,14 +148,18 @@ final class Exporter
         }
     }
 
-    private function safePath(mixed $path): void
+    private function safePath(mixed $path, bool $asset = false): void
     {
-        if (!is_string($path) || !preg_match('~^[A-Za-z0-9_-][A-Za-z0-9_./-]*$~D', $path)) {
+        $pattern = $asset ? '~^[A-Za-z0-9_ ,()/.-]+$~D' : '~^[A-Za-z0-9_-][A-Za-z0-9_./-]*$~D';
+        if (!is_string($path) || !preg_match($pattern, $path)) {
             throw new RuntimeException('Unsafe relative export path.');
         }
         foreach (explode('/', $path) as $segment) {
             if ($segment === '' || $segment[0] === '.') {
                 throw new RuntimeException('Hidden files, empty segments, and traversal are not allowed.');
+            }
+            if ($asset && (str_ends_with($segment, '.') || str_ends_with($segment, ' '))) {
+                throw new RuntimeException('Asset path segments cannot end in a dot or space.');
             }
         }
     }
@@ -204,12 +211,12 @@ final class Exporter
         if ($contents === false) {
             throw new RuntimeException('Cannot read asset.');
         }
-        $this->write($output, $relative, $contents);
+        $this->write($output, $relative, $contents, true);
     }
 
-    private function write(string $output, string $path, string $contents): void
+    private function write(string $output, string $path, string $contents, bool $asset = false): void
     {
-        $this->safePath($path);
+        $this->safePath($path, $asset);
         $key = strtolower($path);
         if (isset($this->written[$key])) {
             throw new RuntimeException('Output collision: ' . $path);

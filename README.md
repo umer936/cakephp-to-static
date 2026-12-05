@@ -147,6 +147,10 @@ links, base elements, output collisions, traversal paths, hidden files, SQL/PHP
 assets, symlinks, and build-host URLs in HTML URL attributes fail the export.
 Only approved static file extensions are copied; broad directories still need
 human review (a public-looking image or PDF can contain sensitive data).
+Asset paths may contain ASCII letters, digits, underscores, hyphens, dots,
+spaces, commas, and parentheses. Segments cannot be hidden or end in a dot or
+space; backslashes, controls, and other characters are rejected. Page and JSON
+dataset paths continue to use the stricter path rules.
 
 The first exporter intentionally supports only root-mounted sites, extensionless
 page paths, explicit URL lists, and UTF-8/ordinary HTML. It does not crawl, rewrite
